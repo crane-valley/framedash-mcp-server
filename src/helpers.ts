@@ -95,13 +95,18 @@ function minimumFullArrayLength(fullLength: number, currentIndex: number, total:
 	);
 }
 
-function truncateArrayFallback(firstItem: string): string {
+function truncateArrayFallback(firstItem: string): ArrayText {
 	const text = `[\n${firstItem}`;
-	return `${text.slice(0, FALLBACK_KEEP_LENGTH)}${SIMPLE_TRUNCATED_FOOTER}`;
+	return { text: `${text.slice(0, FALLBACK_KEEP_LENGTH)}${SIMPLE_TRUNCATED_FOOTER}`, shown: 0 };
 }
 
-function stringifyArrayForResponse(data: unknown[]): string {
-	if (data.length === 0) return "[]";
+export interface ArrayText {
+	text: string;
+	shown: number;
+}
+
+export function truncateArray(data: unknown[]): ArrayText {
+	if (data.length === 0) return { text: "[]", shown: 0 };
 
 	const fullParts = ["["];
 	const prefixParts = ["["];
@@ -120,7 +125,10 @@ function stringifyArrayForResponse(data: unknown[]): string {
 		if (cannotFitFullArray) {
 			if (prefixKeep > 0) {
 				prefixParts.push(ARRAY_CLOSE);
-				return `${prefixParts.join("")}${truncatedArrayFooter(prefixKeep, total)}`;
+				return {
+					text: `${prefixParts.join("")}${truncatedArrayFooter(prefixKeep, total)}`,
+					shown: prefixKeep,
+				};
 			}
 			return truncateArrayFallback(firstItem);
 		}
@@ -150,7 +158,10 @@ function stringifyArrayForResponse(data: unknown[]): string {
 		if (nextFullLength > MAX_RESPONSE_SIZE) {
 			if (prefixKeep > 0) {
 				prefixParts.push(ARRAY_CLOSE);
-				return `${prefixParts.join("")}${truncatedArrayFooter(prefixKeep, total)}`;
+				return {
+					text: `${prefixParts.join("")}${truncatedArrayFooter(prefixKeep, total)}`,
+					shown: prefixKeep,
+				};
 			}
 			return truncateArrayFallback(firstItem);
 		}
@@ -160,7 +171,7 @@ function stringifyArrayForResponse(data: unknown[]): string {
 	}
 
 	fullParts.push(ARRAY_CLOSE);
-	return fullParts.join("");
+	return { text: fullParts.join(""), shown: total };
 }
 
 function stringifyAndTruncate(data: unknown): string {
@@ -173,7 +184,7 @@ function stringifyAndTruncate(data: unknown): string {
 /** Truncate large responses to protect LLM context windows. */
 export function truncate(data: unknown): string {
 	if (Array.isArray(data) && typeof (data as { toJSON?: unknown }).toJSON !== "function") {
-		return stringifyArrayForResponse(data);
+		return truncateArray(data).text;
 	}
 
 	return stringifyAndTruncate(data);

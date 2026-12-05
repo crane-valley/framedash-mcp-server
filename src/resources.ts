@@ -1,7 +1,7 @@
 import type { ApiClient } from "@framedash/api-client";
 import { type McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { fetchProjectContent, fetchProjectMaps, fetchProjectStatus } from "./api.js";
-import { getErrorMessage, projectClient, truncate } from "./helpers.js";
+import { getErrorMessage, projectClient, truncate, truncateArray } from "./helpers.js";
 
 export function registerResources(server: McpServer, apiClient: ApiClient): void {
 	server.registerResource(
@@ -54,8 +54,16 @@ export function registerResources(server: McpServer, apiClient: ApiClient): void
 		async (uri, params) => {
 			try {
 				const client = projectClient(apiClient, String(params.projectId));
-				const data = await fetchProjectContent(client);
-				return { contents: [{ uri: uri.href, text: truncate(data) }] };
+				const page = await fetchProjectContent(client);
+				if (!Array.isArray(page.data)) {
+					return { contents: [{ uri: uri.href, text: truncate(page.data) }] };
+				}
+				const { text, shown } = truncateArray(page.data);
+				const note =
+					page.hasMore || shown < page.data.length
+						? `\n\n[partial list: continue with the list_content tool (project_id=${String(params.projectId)}) at offset=${Math.max(1, shown)}]`
+						: "";
+				return { contents: [{ uri: uri.href, text: `${text}${note}` }] };
 			} catch (err) {
 				const msg = getErrorMessage(err);
 				return { contents: [{ uri: uri.href, text: msg }] };
