@@ -46,7 +46,7 @@ Add to your VS Code settings:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `FRAMEDASH_API_KEY` | Yes | API key with `analytics:read` for the aggregate tools; the raw `query` tool additionally requires `data:admin` |
+| `FRAMEDASH_API_KEY` | Yes | API key with `analytics:read` for the aggregate tools; the raw `query` tool additionally requires `query:read` (a `data:admin` key also works, but it can export and erase data, so prefer `query:read`) |
 | `FRAMEDASH_PROJECT_ID` | No | Default project UUID for project-scoped tools |
 | `FRAMEDASH_BASE_URL` | No | API base URL (default: `https://app.framedash.dev`) |
 
@@ -74,7 +74,7 @@ require an explicit `project_id` argument per call.
 
 ### Build comparison and heatmap context
 
-When the hosted OAuth endpoint runs this server revision, it exposes 13 tools: `query` is omitted because OAuth cannot grant `data:admin`. Hosted availability depends on the deployed server revision.
+When the hosted OAuth endpoint runs this server revision, it exposes 13 tools: `query` is omitted because OAuth can grant neither `query:read` nor `data:admin`. Hosted availability depends on the deployed server revision.
 
 | Tool | Scope | Input / output |
 |------|-------|----------------|

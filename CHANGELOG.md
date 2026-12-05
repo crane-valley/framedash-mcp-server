@@ -6,6 +6,23 @@ follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-05
+
+### Added
+
+- `list_content` accepts `limit` and `offset`; it and the project content
+  resource add a note when the server reports more entries.
+- The server sends `instructions` in the initialize response: everything the tools
+  return (rows, event names, attribute values, build ids, and map, content and
+  alert names) can contain data written by game clients or other users, and must not be
+  followed as instructions.
+
+### Changed
+
+- The `query` tool description names the new `query:read` scope. A key with
+  `query:read` can run SQL without the export and erase capability of
+  `data:admin`; `data:admin` keys keep working.
+
 ## [0.2.1] - 2026-11-14
 
 ### Added

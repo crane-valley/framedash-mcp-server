@@ -14,6 +14,7 @@ function mockClient(data: unknown = []): ApiClient {
 		onError: throwOnError,
 	});
 	vi.spyOn(client, "get").mockResolvedValue(data);
+	vi.spyOn(client, "getEnvelope").mockResolvedValue({ success: true, data });
 	vi.spyOn(client, "post").mockResolvedValue(data);
 	return client;
 }
@@ -159,5 +160,130 @@ describe("ApiClient", () => {
 		const override = client.withProject("proj-2");
 		expect(override.projectPath("status")).toBe("/api/v1/projects/proj-2/status");
 		expect(client.projectPath("status")).toBe("/api/v1/projects/proj-1/status");
+	});
+});
+
+describe("content listing", () => {
+	type Handler = (args: unknown, extra: unknown) => Promise<{ content: { text: string }[] }>;
+
+	function listContentTool(client: ApiClient): Handler {
+		const server = createServer(client, "0.0.0-test");
+		const tool = (server as unknown as { _registeredTools: Record<string, { handler: Handler }> })
+			._registeredTools.list_content;
+		if (!tool) throw new Error("list_content not registered");
+		return tool.handler;
+	}
+
+	it("list_content sends one request with limit and offset and names the next offset", async () => {
+		const client = mockClient();
+		vi.mocked(client.getEnvelope).mockResolvedValueOnce({
+			success: true,
+			data: [{ contentId: "a" }, { contentId: "b" }],
+			has_more: true,
+		});
+
+		const result = await listContentTool(client)({ type: "event", limit: 2, offset: 4 }, {});
+
+		expect(client.getEnvelope).toHaveBeenCalledOnce();
+		expect(client.getEnvelope).toHaveBeenCalledWith("/api/v1/content?type=event&limit=2&offset=4");
+		expect(result.content[0]?.text).toContain("offset=6");
+	});
+
+	it("list_content adds no note when the list is complete", async () => {
+		const client = mockClient([{ contentId: "a" }]);
+
+		const result = await listContentTool(client)({}, {});
+
+		expect(client.getEnvelope).toHaveBeenCalledWith("/api/v1/content");
+		expect(result.content[0]?.text).toBe(JSON.stringify([{ contentId: "a" }], null, 2));
+	});
+
+	it("the project-content resource reads one page and says when it is partial", async () => {
+		const client = mockClient();
+		vi.spyOn(client, "withProject").mockReturnValue(client);
+		vi.mocked(client.getEnvelope).mockResolvedValueOnce({
+			success: true,
+			data: [{ contentId: "a" }],
+			has_more: true,
+		});
+		const server = createServer(client, "0.0.0-test");
+		const template = (
+			server as unknown as {
+				_registeredResourceTemplates: Record<
+					string,
+					{ readCallback: (uri: URL, params: Record<string, string>) => unknown }
+				>;
+			}
+		)._registeredResourceTemplates["project-content"];
+
+		const result = (await template?.readCallback(
+			new URL("framedash://projects/test-project/content"),
+			{ projectId: "11111111-2222-3333-4444-555555555555" },
+		)) as { contents: { text: string }[] };
+
+		expect(client.getEnvelope).toHaveBeenCalledOnce();
+		expect(client.getEnvelope).toHaveBeenCalledWith("/api/v1/projects/test-project/content");
+		expect(result.contents[0]?.text).toContain("list_content");
+	});
+});
+
+describe("content listing when the text output is cut", () => {
+	type Handler = (args: unknown, extra: unknown) => Promise<{ content: { text: string }[] }>;
+	type ResourceRead = (uri: URL, params: Record<string, string>) => unknown;
+
+	const bigPage = Array.from({ length: 1000 }, (_, i) => ({
+		contentId: `c${i}`,
+		displayName: "x".repeat(200),
+	}));
+
+	function serverFor(hasMore: boolean) {
+		const client = mockClient();
+		vi.spyOn(client, "withProject").mockReturnValue(client);
+		vi.mocked(client.getEnvelope).mockResolvedValueOnce({
+			success: true,
+			data: bigPage,
+			has_more: hasMore,
+		});
+		return createServer(client, "0.0.0-test") as unknown as {
+			_registeredTools: Record<string, { handler: Handler }>;
+			_registeredResourceTemplates: Record<string, { readCallback: ResourceRead }>;
+		};
+	}
+
+	function shownRows(text: string): number {
+		const match = /\[truncated: showing first (\d+) rows/.exec(text);
+		if (!match?.[1]) throw new Error("expected a truncated array");
+		return Number(match[1]);
+	}
+
+	it("continues list_content from the entries actually shown", async () => {
+		const tool = serverFor(true)._registeredTools.list_content;
+
+		const result = await tool?.handler({ offset: 2000 }, {});
+		const text = result?.content[0]?.text ?? "";
+
+		expect(shownRows(text)).toBeLessThan(bigPage.length);
+		expect(text).toContain(`offset=${2000 + shownRows(text)} `);
+	});
+
+	it("tells list_content callers to continue when the output was cut on the last page", async () => {
+		const tool = serverFor(false)._registeredTools.list_content;
+
+		const result = await tool?.handler({}, {});
+		const text = result?.content[0]?.text ?? "";
+
+		expect(text).toContain(`offset=${shownRows(text)} `);
+	});
+
+	it("marks the project-content resource partial when the output was cut", async () => {
+		const template = serverFor(false)._registeredResourceTemplates["project-content"];
+
+		const result = (await template?.readCallback(
+			new URL("framedash://projects/test-project/content"),
+			{ projectId: "11111111-2222-3333-4444-555555555555" },
+		)) as { contents: { text: string }[] };
+		const text = result.contents[0]?.text ?? "";
+
+		expect(text).toContain(`offset=${shownRows(text)}`);
 	});
 });

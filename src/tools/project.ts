@@ -2,7 +2,7 @@ import type { ApiClient } from "@framedash/api-client";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { fetchContent, fetchProjectMaps, fetchProjectStatus } from "../api.js";
-import { errorResult, projectClient, textResult } from "../helpers.js";
+import { errorResult, projectClient, textResult, truncateArray } from "../helpers.js";
 
 export function registerProjectTools(server: McpServer, apiClient: ApiClient): void {
 	server.registerTool(
@@ -68,17 +68,41 @@ export function registerProjectTools(server: McpServer, apiClient: ApiClient): v
 		{
 			title: "List Content",
 			description:
-				"List content registry entries (event names, display labels, etc.). Requires analytics:read.",
+				"List content registry entries (event names, display labels, etc.), at most 1000 per call; page with limit and offset. Requires analytics:read.",
 			inputSchema: {
 				project_id: z.string().uuid().optional().describe("Override the default project ID"),
 				type: z.string().optional().describe("Filter by content type"),
+				limit: z
+					.number()
+					.int()
+					.min(1)
+					.max(1000)
+					.optional()
+					.describe("Max entries to return (default 1000)"),
+				offset: z.number().int().min(0).optional().describe("Entries to skip (default 0)"),
 			},
 		},
 		async (args) => {
 			try {
 				const client = projectClient(apiClient, args.project_id);
-				const data = await fetchContent(client, { type: args.type });
-				return textResult(data);
+				const page = await fetchContent(client, {
+					type: args.type,
+					limit: args.limit,
+					offset: args.offset,
+				});
+				if (!Array.isArray(page.data)) return textResult(page.data);
+				const { text, shown } = truncateArray(page.data);
+				if (!page.hasMore && shown === page.data.length) return textResult(page.data);
+				// A first entry too large to render whole is shown cut; the next call must still move on.
+				const next = (args.offset ?? 0) + Math.max(1, shown);
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: `${text}\n\n[more entries exist: call list_content with offset=${next} to continue]`,
+						},
+					],
+				};
 			} catch (err) {
 				return errorResult(err);
 			}
