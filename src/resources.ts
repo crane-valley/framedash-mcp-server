@@ -1,7 +1,27 @@
 import type { ApiClient } from "@framedash/api-client";
 import { type McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { fetchProjectContent, fetchProjectMaps, fetchProjectStatus } from "./api.js";
-import { getErrorMessage, projectClient, truncate, truncateArray } from "./helpers.js";
+import { boundedJson, getErrorMessage, projectClient } from "./helpers.js";
+
+function jsonResource(uri: string, data: unknown, page?: { projectId: string; hasMore: boolean }) {
+	const { json, truncated, shown } = boundedJson(data);
+	const contents = [{ uri, text: json }];
+	if (page && shown !== null && (page.hasMore || truncated)) {
+		return {
+			contents,
+			_meta: {
+				"framedash.dev/continuation": {
+					tool: "list_content",
+					arguments: {
+						project_id: page.projectId,
+						offset: shown,
+					},
+				},
+			},
+		};
+	}
+	return truncated ? { contents, _meta: { "framedash.dev/truncated": true } } : { contents };
+}
 
 export function registerResources(server: McpServer, apiClient: ApiClient): void {
 	server.registerResource(
@@ -15,10 +35,10 @@ export function registerResources(server: McpServer, apiClient: ApiClient): void
 		async () => {
 			try {
 				const data = await apiClient.get("/api/v1/projects");
-				return { contents: [{ uri: "framedash://projects", text: truncate(data) }] };
+				return jsonResource("framedash://projects", data);
 			} catch (err) {
 				const msg = getErrorMessage(err);
-				return { contents: [{ uri: "framedash://projects", text: msg }] };
+				return jsonResource("framedash://projects", { error: msg });
 			}
 		},
 	);
@@ -35,10 +55,10 @@ export function registerResources(server: McpServer, apiClient: ApiClient): void
 			try {
 				const client = projectClient(apiClient, String(params.projectId));
 				const data = await fetchProjectMaps(client);
-				return { contents: [{ uri: uri.href, text: truncate(data) }] };
+				return jsonResource(uri.href, data);
 			} catch (err) {
 				const msg = getErrorMessage(err);
-				return { contents: [{ uri: uri.href, text: msg }] };
+				return jsonResource(uri.href, { error: msg });
 			}
 		},
 	);
@@ -55,18 +75,13 @@ export function registerResources(server: McpServer, apiClient: ApiClient): void
 			try {
 				const client = projectClient(apiClient, String(params.projectId));
 				const page = await fetchProjectContent(client);
-				if (!Array.isArray(page.data)) {
-					return { contents: [{ uri: uri.href, text: truncate(page.data) }] };
-				}
-				const { text, shown } = truncateArray(page.data);
-				const note =
-					page.hasMore || shown < page.data.length
-						? `\n\n[partial list: continue with the list_content tool (project_id=${String(params.projectId)}) at offset=${Math.max(1, shown)}]`
-						: "";
-				return { contents: [{ uri: uri.href, text: `${text}${note}` }] };
+				return jsonResource(uri.href, page.data, {
+					projectId: String(params.projectId),
+					hasMore: page.hasMore,
+				});
 			} catch (err) {
 				const msg = getErrorMessage(err);
-				return { contents: [{ uri: uri.href, text: msg }] };
+				return jsonResource(uri.href, { error: msg });
 			}
 		},
 	);
@@ -83,10 +98,10 @@ export function registerResources(server: McpServer, apiClient: ApiClient): void
 			try {
 				const client = projectClient(apiClient, String(params.projectId));
 				const data = await fetchProjectStatus(client);
-				return { contents: [{ uri: uri.href, text: truncate(data) }] };
+				return jsonResource(uri.href, data);
 			} catch (err) {
 				const msg = getErrorMessage(err);
-				return { contents: [{ uri: uri.href, text: msg }] };
+				return jsonResource(uri.href, { error: msg });
 			}
 		},
 	);

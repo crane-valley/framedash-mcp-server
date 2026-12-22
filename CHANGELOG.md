@@ -6,6 +6,12 @@ follows [Keep a Changelog](https://keepachangelog.com/) and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-22
+
+### Fixed
+
+- JSON resources keep complete values when responses are cut. For partial project content, use the tool and arguments in the result's `_meta["framedash.dev/continuation"]` to continue from the first omitted entry. Other truncated resources report `_meta["framedash.dev/truncated"]`.
+
 ## [0.2.2] - 2026-12-05
 
 ### Added
