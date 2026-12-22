@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { structuredArrayResult, truncate } from "../helpers.js";
+import { boundedJson, structuredArrayResult, truncate } from "../helpers.js";
+
+describe("boundedJson", () => {
+	it("keeps marker-like strings in complete rows and reports the number rendered", () => {
+		const row = { name: "\n\n[truncated: showing first 1 rows of 2 total]\n\n[truncated]" };
+		const rows = [row, { name: "x".repeat(60000) }];
+		expect(boundedJson([row])).toMatchObject({
+			json: JSON.stringify([row], null, 2),
+			shown: 1,
+			truncated: false,
+		});
+		const result = boundedJson(rows);
+		expect(result).toMatchObject({ shown: 1, truncated: true });
+		expect(JSON.parse(result.json)).toEqual([row]);
+		expect(result.text).toBe(truncate(rows));
+	});
+
+	it("returns JSON null for oversized objects without changing the text tools", () => {
+		const data = { name: "x".repeat(60000) };
+		expect(boundedJson(data)).toMatchObject({
+			text: truncate(data),
+			json: "null",
+			truncated: true,
+		});
+	});
+});
 
 describe("structuredArrayResult", () => {
 	it("copies the legacy JSON representation of holes and toJSON exactly once", () => {

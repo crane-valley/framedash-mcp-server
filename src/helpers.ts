@@ -97,16 +97,26 @@ function minimumFullArrayLength(fullLength: number, currentIndex: number, total:
 
 function truncateArrayFallback(firstItem: string): ArrayText {
 	const text = `[\n${firstItem}`;
-	return { text: `${text.slice(0, FALLBACK_KEEP_LENGTH)}${SIMPLE_TRUNCATED_FOOTER}`, shown: 0 };
+	return {
+		text: `${text.slice(0, FALLBACK_KEEP_LENGTH)}${SIMPLE_TRUNCATED_FOOTER}`,
+		json: "[]",
+		shown: 0,
+	};
 }
 
 export interface ArrayText {
+	json: string;
 	text: string;
 	shown: number;
 }
 
+function truncatedRows(parts: string[], shown: number, total: number): ArrayText {
+	const json = parts.join("") + ARRAY_CLOSE;
+	return { json, text: json + truncatedArrayFooter(shown, total), shown };
+}
+
 export function truncateArray(data: unknown[]): ArrayText {
-	if (data.length === 0) return { text: "[]", shown: 0 };
+	if (data.length === 0) return { text: "[]", json: "[]", shown: 0 };
 
 	const fullParts = ["["];
 	const prefixParts = ["["];
@@ -124,11 +134,7 @@ export function truncateArray(data: unknown[]): ArrayText {
 			minimumFullArrayLength(fullLength, i, total) > MAX_RESPONSE_SIZE;
 		if (cannotFitFullArray) {
 			if (prefixKeep > 0) {
-				prefixParts.push(ARRAY_CLOSE);
-				return {
-					text: `${prefixParts.join("")}${truncatedArrayFooter(prefixKeep, total)}`,
-					shown: prefixKeep,
-				};
+				return truncatedRows(prefixParts, prefixKeep, total);
 			}
 			return truncateArrayFallback(firstItem);
 		}
@@ -157,11 +163,7 @@ export function truncateArray(data: unknown[]): ArrayText {
 		const nextFullLength = fullLength + separator.length + item.length + ARRAY_CLOSE_LENGTH;
 		if (nextFullLength > MAX_RESPONSE_SIZE) {
 			if (prefixKeep > 0) {
-				prefixParts.push(ARRAY_CLOSE);
-				return {
-					text: `${prefixParts.join("")}${truncatedArrayFooter(prefixKeep, total)}`,
-					shown: prefixKeep,
-				};
+				return truncatedRows(prefixParts, prefixKeep, total);
 			}
 			return truncateArrayFallback(firstItem);
 		}
@@ -171,23 +173,27 @@ export function truncateArray(data: unknown[]): ArrayText {
 	}
 
 	fullParts.push(ARRAY_CLOSE);
-	return { text: fullParts.join(""), shown: total };
+	const json = fullParts.join("");
+	return { text: json, json, shown: total };
 }
 
-function stringifyAndTruncate(data: unknown): string {
-	const text = JSON.stringify(data, null, 2) ?? "null";
-	if (text.length <= MAX_RESPONSE_SIZE) return text;
-
-	return `${text.slice(0, FALLBACK_KEEP_LENGTH)}${SIMPLE_TRUNCATED_FOOTER}`;
-}
-
-/** Truncate large responses to protect LLM context windows. */
-export function truncate(data: unknown): string {
+export function boundedJson(data: unknown) {
 	if (Array.isArray(data) && typeof (data as { toJSON?: unknown }).toJSON !== "function") {
-		return truncateArray(data).text;
+		const result = truncateArray(data);
+		return { ...result, truncated: result.shown < data.length };
 	}
+	const text = JSON.stringify(data, null, 2) ?? "null";
+	if (text.length <= MAX_RESPONSE_SIZE) return { text, json: text, truncated: false, shown: null };
+	return {
+		text: text.slice(0, FALLBACK_KEEP_LENGTH) + SIMPLE_TRUNCATED_FOOTER,
+		json: "null",
+		truncated: true,
+		shown: null,
+	};
+}
 
-	return stringifyAndTruncate(data);
+export function truncate(data: unknown): string {
+	return boundedJson(data).text;
 }
 
 export function textResult(data: unknown) {
@@ -195,15 +201,9 @@ export function textResult(data: unknown) {
 }
 
 export function structuredArrayResult(data: unknown) {
-	const result = textResult(data);
-	const text = result.content[0]?.text ?? "null";
-	const footerStart = text.lastIndexOf(TRUNCATED_FOOTER_PREFIX);
-	const rowsTruncated = footerStart >= 0 && text.endsWith(TRUNCATED_FOOTER_SUFFIX);
-	const partial = text.endsWith(SIMPLE_TRUNCATED_FOOTER);
-	// Recover only the bounded legacy JSON, so structured output cannot revive omitted rows.
-	const decoded = JSON.parse(partial ? "null" : rowsTruncated ? text.slice(0, footerStart) : text);
+	const { text, json, truncated } = boundedJson(data);
+	const decoded = JSON.parse(json);
 	const cells: unknown[] = Array.isArray(decoded) ? decoded : [];
-	const truncated = rowsTruncated || partial;
 	const total = truncated
 		? Array.isArray(data)
 			? data.length
@@ -212,7 +212,7 @@ export function structuredArrayResult(data: unknown) {
 			? cells.length
 			: null;
 	return {
-		...result,
+		content: [{ type: "text" as const, text }],
 		structuredContent: { cells, total, returned: cells.length, truncated },
 	};
 }

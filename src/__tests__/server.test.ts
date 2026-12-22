@@ -223,7 +223,15 @@ describe("content listing", () => {
 
 		expect(client.getEnvelope).toHaveBeenCalledOnce();
 		expect(client.getEnvelope).toHaveBeenCalledWith("/api/v1/projects/test-project/content");
-		expect(result.contents[0]?.text).toContain("list_content");
+		expect(JSON.parse(result.contents[0]?.text ?? "")).toEqual([{ contentId: "a" }]);
+		expect(result).toMatchObject({
+			_meta: {
+				"framedash.dev/continuation": {
+					tool: "list_content",
+					arguments: { project_id: "11111111-2222-3333-4444-555555555555", offset: 1 },
+				},
+			},
+		});
 	});
 });
 
@@ -236,12 +244,12 @@ describe("content listing when the text output is cut", () => {
 		displayName: "x".repeat(200),
 	}));
 
-	function serverFor(hasMore: boolean) {
+	function serverFor(hasMore: boolean, data = bigPage) {
 		const client = mockClient();
 		vi.spyOn(client, "withProject").mockReturnValue(client);
 		vi.mocked(client.getEnvelope).mockResolvedValueOnce({
 			success: true,
-			data: bigPage,
+			data,
 			has_more: hasMore,
 		});
 		return createServer(client, "0.0.0-test") as unknown as {
@@ -284,6 +292,35 @@ describe("content listing when the text output is cut", () => {
 		)) as { contents: { text: string }[] };
 		const text = result.contents[0]?.text ?? "";
 
-		expect(text).toContain(`offset=${shownRows(text)}`);
+		const rows = JSON.parse(text);
+		expect(rows.length).toBeGreaterThan(0);
+		expect(rows.length).toBeLessThan(bigPage.length);
+		expect(rows).toEqual(bigPage.slice(0, rows.length));
+		expect(result).toMatchObject({
+			_meta: { "framedash.dev/continuation": { arguments: { offset: rows.length } } },
+		});
+	});
+
+	it("does not skip an oversized first item or emit a fragment", async () => {
+		const template = serverFor(false, [{ contentId: "first", displayName: "x".repeat(60000) }])
+			._registeredResourceTemplates["project-content"];
+		const result = await template?.readCallback(
+			new URL("framedash://projects/test-project/content"),
+			{ projectId: "11111111-2222-3333-4444-555555555555" },
+		);
+		expect(result).toMatchObject({
+			contents: [{ text: "[]" }],
+			_meta: { "framedash.dev/continuation": { arguments: { offset: 0 } } },
+		});
+	});
+
+	it("omits continuation for a complete resource", async () => {
+		const template = serverFor(false, [])._registeredResourceTemplates["project-content"];
+		const result = await template?.readCallback(
+			new URL("framedash://projects/test-project/content"),
+			{ projectId: "11111111-2222-3333-4444-555555555555" },
+		);
+		expect(result).toMatchObject({ contents: [{ text: "[]" }] });
+		expect(result).not.toHaveProperty("_meta");
 	});
 });
